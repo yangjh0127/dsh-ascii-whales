@@ -128,4 +128,7 @@ npm pack
 
 测试与 GIF 录制见 [开发文档](docs/development.md)，测试结果见 [验证记录](docs/validation.md)。
 
+本 fork 的保留特效性能优化、逐像素对照与复测方法见 [性能验证](docs/performance.md)。
+
 Kanji 的游动、追逐、转向和身体摆动与 ASCII／汉字共用 stackedlol/ascii-sharks 运动模拟；保留鲸鱼轮廓，采用 Kanji 字符明暗和文字特效。
+

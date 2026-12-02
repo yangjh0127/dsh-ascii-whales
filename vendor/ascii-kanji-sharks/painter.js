@@ -7,6 +7,7 @@
  * the part they sit on (目 eye, 鰭 fins, 尾 tail). Partly covered
  * cells become a single brush stroke following the outline (一 丨 ノ 丶).
  */
+import { SpineGeometry } from "../ascii-sharks/geometry.ts";
 import { cellSize } from "../ascii-sharks/cells.ts";
 import { EAT, GlyphAtlas, InkRamp, PART, SFX, SPARK, STROKE, WAKE } from "./glyphs.js";
 import { SHARK_NODES as SPINE } from "../ascii-sharks/world.ts";
@@ -79,6 +80,8 @@ export class Painter {
     this.spine = new Float32Array(SPINE * 2);
     this.arc = new Float32Array(SPINE);
     this.arcTotal = 1;
+    this.geometry = new SpineGeometry(SPINE);
+    this.sampling = false;
     this.finLeft = 0;
     this.finRight = 0;
     // Scratch results of classify(), so the hot loop allocates nothing.
@@ -121,6 +124,8 @@ export class Painter {
     this.dpr = dpr;
     this.cols = Math.ceil(width / cell);
     this.rows = Math.ceil(height / cell);
+    this.rowLeft = new Float64Array(this.rows);
+    this.rowRight = new Float64Array(this.rows);
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
     this.bg.width = this.canvas.width;
@@ -212,21 +217,35 @@ export class Painter {
     const { spine, arc } = this;
     let best = Infinity;
     let bestS = 0;
-    for (let k = 0; k < SPINE - 1; k++) {
-      const ax = spine[k * 2];
-      const ay = spine[k * 2 + 1];
-      const sx = spine[k * 2 + 2] - ax;
-      const sy = spine[k * 2 + 3] - ay;
-      const len2 = sx * sx + sy * sy || 1;
-      const t = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
-      const d2 = (px - ax - sx * t) ** 2 + (py - ay - sy * t) ** 2;
-      if (d2 < best) {
-        best = d2;
-        const len = Math.sqrt(len2);
-        bestS = (arc[k] + t * len) / this.arcTotal;
-        this.hitSide = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
-        this.hitTx = sx / len;
-        this.hitTy = sy / len;
+    if (this.sampling) {
+      const geometry = this.geometry;
+      geometry.nearest(px, py, true);
+      best = geometry.distance2;
+      const k = geometry.segment, i = k * 10;
+      const ax = geometry.data[i], ay = geometry.data[i + 1];
+      const sx = geometry.data[i + 2], sy = geometry.data[i + 3];
+      const len = geometry.data[i + 5];
+      bestS = (arc[k] + geometry.fraction * len) / this.arcTotal;
+      this.hitSide = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+      this.hitTx = sx / len;
+      this.hitTy = sy / len;
+    } else {
+      for (let k = 0; k < SPINE - 1; k++) {
+        const ax = spine[k * 2];
+        const ay = spine[k * 2 + 1];
+        const sx = spine[k * 2 + 2] - ax;
+        const sy = spine[k * 2 + 3] - ay;
+        const len2 = sx * sx + sy * sy || 1;
+        const t = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
+        const d2 = (px - ax - sx * t) ** 2 + (py - ay - sy * t) ** 2;
+        if (d2 < best) {
+          best = d2;
+          const len = Math.sqrt(len2);
+          bestS = (arc[k] + t * len) / this.arcTotal;
+          this.hitSide = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+          this.hitTx = sx / len;
+          this.hitTy = sy / len;
+        }
       }
     }
     const d = Math.sqrt(best);
@@ -317,11 +336,20 @@ export class Painter {
     const c1 = Math.min(cols - 1, Math.floor((maxX + reach) / cell));
     const r0 = Math.max(0, Math.floor((minY - reach) / cell));
     const r1 = Math.min(rows - 1, Math.floor((maxY + reach) / cell));
+    if (c0 > c1 || r0 > r1) return;
     const skip = reach + cell;
     const dim = 0.6 + 0.4 * sh.depth;
 
+    const cached = (c1 - c0 + 1) * (r1 - r0 + 1) >= 64;
+    if (cached) this.geometry.prepare(spine);
+    if (cached) this.geometry.rowBounds(spine, this.arc, this.arcTotal, L, this.shape.halfWidth,
+      Math.max(this.finLeft, this.finRight), this.shape === orca ? .26 : .235,
+      cell, cell, rows, this.rowLeft, this.rowRight);
+    this.sampling = cached;
     for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
+      const start = cached ? Math.max(c0, this.rowLeft[r]) : c0;
+      const end = cached ? Math.min(c1, this.rowRight[r]) : c1;
+      for (let c = start; c <= end; c++) {
         const x = (c + 0.5) * cell;
         const y = (r + 0.5) * cell;
         const part = this.classify(x, y, L);
@@ -378,6 +406,7 @@ export class Painter {
         this.put(i, LAYER_SHARK, sh.depth, glyph, patch ? '#181818' : color, patch ? '#f5f5f0' : at(theme.fill, tone * dim));
       }
     }
+    this.sampling = false;
     this.placeEyes(sh);
   }
 
@@ -536,3 +565,4 @@ export class Painter {
     ctx.globalAlpha = 1;
   }
 }
+

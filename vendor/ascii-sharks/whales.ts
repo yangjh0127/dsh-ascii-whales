@@ -30,12 +30,14 @@ export function orcaPatch(s: number, across: number) {
 }
 
 export function orcaFlipper(s: number, distance: number, reach: number) {
+  if (s < .2 || s > .6) return false;
   const t = distance / reach;
   return t >= 0 && t <= 1 && ((s - (.31 + .10 * t)) / .085) ** 2 + ((t - .48) / .52) ** 2 <= 1;
 }
 
 // Curved, narrow flippers extend sideways, with a rounded taper at the tip.
 export function humpbackFlipper(s: number, distance: number, reach: number) {
+  if (s < .2 || s > .6) return false;
   const t = distance / reach;
   if (t < 0 || t > 1) return false;
   const center = .29 + .12 * t - .04 * Math.sin(Math.PI * t);
@@ -47,9 +49,11 @@ export function humpbackFlipper(s: number, distance: number, reach: number) {
 
 // Each curved lobe sweeps behind the tail stock; the inner trailing edge leaves a notch.
 export function whaleFlukes(s: number, across: number) {
+  if (s < .84) return false;
   const t = across / .22;
   if (t < 0 || t > 1) return false;
   const front = .86 + .12 * t ** 1.7;
   const back = .945 + .035 * t + .028 * Math.sin(Math.PI * t);
   return s >= front && s <= back;
 }
+

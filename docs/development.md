@@ -9,6 +9,8 @@ npm run check
 
 Unit checks cover persisted input validation, selected-color midtones, anatomical Hanzi positions, grid extremes, zero/max fish population, simulation speed and canvas lifecycle disposal. The browser check also exercises the piecewise numeric steps through keyboard and native spinner input, both themes, fonts, persistence and composer interaction. It requires an isolated local DSH Web with this plugin installed and does not send messages to a model.
 
+Rendering performance and pixel-equivalence checks against an unmodified checkout are documented in [performance.md](performance.md). They use real Chrome and the bundled fonts without requiring a DSH account or live conversation.
+
 Animation fonts are embedded as WOFF data URLs. Subset coverage, pinned sources and included OFL licenses are documented in [assets/fonts/README.md](../assets/fonts/README.md).
 
 ```powershell
@@ -37,3 +39,4 @@ Recordings use a 1280×800 viewport and export 960×600, 15 fps looping GIFs wit
 Configure npm Trusted Publisher for `Chael-Chael/dsh-ascii-whales`, workflow `release.yml`, no environment, with `npm publish` permission. Node 24 supplies npm OIDC support; no npm token is stored in GitHub. The workflow checks, packs once, uploads the candidate artifact, publishes with provenance and attaches that same tarball to GitHub Release. If rerun after npm succeeded, the published tarball hash must match before creating the release.
 
 These workflow checks do not replace GitHub branch/tag rulesets. At the 2026-10-22 audit, main and tags had no protection rules; only the owner had repository write permission and there were no deploy keys.
+

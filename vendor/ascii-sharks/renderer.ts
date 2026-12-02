@@ -6,6 +6,7 @@
  *   4. sharks rasterised cell-by-cell with supersampled edges: grey blocks
  *      shaded by the light, dense glyphs, and shimmering accent colours
  */
+import { SpineGeometry } from "./geometry";
 import { cellSize } from "./cells";
 import { clamp, hash3, smoothstep } from "./math";
 import { SHARK_NODES, type Shark, type SharkKind, type World } from "./world";
@@ -297,6 +298,8 @@ export class AsciiRenderer {
   private bucketOrder = new Int32Array(0);
   private bucketCounts = new Int32Array(DOT_RGB.length * ALPHA_LEVELS + 1);
   private dotStyles: string[] = [];
+  private bucketStarts = new Int32Array(this.bucketCounts.length);
+  private bucketCursor = new Int32Array(this.bucketCounts.length);
 
   private sharkFlag = new Uint8Array(0);
   private sharkShade = new Float32Array(0);
@@ -309,6 +312,10 @@ export class AsciiRenderer {
   private spine = new Float32Array(SHARK_NODES * 2);
   private arc = new Float32Array(SHARK_NODES);
   private arcTotal = 1;
+  private geometry = new SpineGeometry(SHARK_NODES);
+  private sampling = false;
+  private rowLeft = new Float64Array(0);
+  private rowRight = new Float64Array(0);
   private shape = SHAPES.classic;
   private sharkId = 0;
   private finTipLeft = 0;
@@ -368,7 +375,10 @@ export class AsciiRenderer {
   private bodyColor(level: number) {
     // Preserve upstream contrast from black to white, with the selected color at level 120.
     const light = clamp((level - 120) / (level < 120 ? 120 : 135), -1, 1);
-    return `rgb(${this.rgb.map(c => Math.round(light < 0 ? c * (1 + light) : c + (255 - c) * light)).join(',')})`;
+    const [r, g, b] = this.rgb;
+    return light < 0
+      ? `rgb(${Math.round(r * (1 + light))},${Math.round(g * (1 + light))},${Math.round(b * (1 + light))})`
+      : `rgb(${Math.round(r + (255 - r) * light)},${Math.round(g + (255 - g) * light)},${Math.round(b + (255 - b) * light)})`;
   }
 
   resize(width: number, height: number, dpr: number) {
@@ -378,6 +388,8 @@ export class AsciiRenderer {
     [this.cw, this.ch] = cellSize(this.gridScale, this.glyphMode === 'hanzi');
     this.cols = Math.ceil(width / this.cw);
     this.rows = Math.ceil(height / this.ch);
+    this.rowLeft = new Float64Array(this.rows);
+    this.rowRight = new Float64Array(this.rows);
 
     this.canvas.width = Math.round(width * dpr);
     this.canvas.height = Math.round(height * dpr);
@@ -538,23 +550,37 @@ export class AsciiRenderer {
     let bestSign = 1;
     let bestNx = 0;
     let bestNy = 0;
-    for (let k = 0; k < N - 1; k++) {
-      const ax = spine[k * 2];
-      const ay = spine[k * 2 + 1];
-      const sx = spine[(k + 1) * 2] - ax;
-      const sy = spine[(k + 1) * 2 + 1] - ay;
-      const len2 = sx * sx + sy * sy || 1;
-      const u = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
-      const qx = ax + sx * u;
-      const qy = ay + sy * u;
-      const d2 = (px - qx) ** 2 + (py - qy) ** 2;
-      if (d2 < best) {
-        best = d2;
-        const len = Math.sqrt(len2);
-        bestS = (arc[k] + u * len) / this.arcTotal;
-        bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
-        bestNx = (-sy / len) * bestSign;
-        bestNy = (sx / len) * bestSign;
+    if (this.sampling) {
+      const geometry = this.geometry;
+      geometry.nearest(px, py);
+      best = geometry.distance2;
+      const k = geometry.segment, i = k * 10;
+      const ax = geometry.data[i], ay = geometry.data[i + 1];
+      const sx = geometry.data[i + 2], sy = geometry.data[i + 3];
+      const len = geometry.data[i + 5];
+      bestS = (arc[k] + geometry.fraction * len) / this.arcTotal;
+      bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+      bestNx = (-sy / len) * bestSign;
+      bestNy = (sx / len) * bestSign;
+    } else {
+      for (let k = 0; k < N - 1; k++) {
+        const ax = spine[k * 2];
+        const ay = spine[k * 2 + 1];
+        const sx = spine[(k + 1) * 2] - ax;
+        const sy = spine[(k + 1) * 2 + 1] - ay;
+        const len2 = sx * sx + sy * sy || 1;
+        const u = clamp(((px - ax) * sx + (py - ay) * sy) / len2, 0, 1);
+        const qx = ax + sx * u;
+        const qy = ay + sy * u;
+        const d2 = (px - qx) ** 2 + (py - qy) ** 2;
+        if (d2 < best) {
+          best = d2;
+          const len = Math.sqrt(len2);
+          bestS = (arc[k] + u * len) / this.arcTotal;
+          bestSign = sx * (py - ay) - sy * (px - ax) >= 0 ? 1 : -1;
+          bestNx = (-sy / len) * bestSign;
+          bestNy = (sx / len) * bestSign;
+        }
       }
     }
 
@@ -738,8 +764,18 @@ export class AsciiRenderer {
       const shadowDc = Math.round((L * 0.035) / cw) + 1;
       const shadowDr = Math.round((L * 0.02) / ch) + 1;
 
+      // Cache setup pays off only when there are enough candidate cells.
+      const cached = (c1 - c0 + 1) * (r1 - r0 + 1) >= 64;
+      if (cached) this.geometry.prepare(spine);
+      const whale = cached && (this.shape === humpback || this.shape === orca);
+      if (whale) this.geometry.rowBounds(spine, arc, this.arcTotal, L, this.shape.halfWidth,
+        Math.max(this.finTipLeft, this.finTipRight), this.shape === orca ? .26 : .235,
+        cw, ch, rows, this.rowLeft, this.rowRight);
+      this.sampling = cached;
       for (let r = r0; r <= r1; r++) {
-        for (let c = c0; c <= c1; c++) {
+        const start = whale ? Math.max(c0, this.rowLeft[r]) : c0;
+        const end = whale ? Math.min(c1, this.rowRight[r]) : c1;
+        for (let c = start; c <= end; c++) {
           const x = c * cw;
           const y = r * ch;
           const centerHit = this.sampleShark(x + cw / 2, y + ch / 2, L);
@@ -791,6 +827,7 @@ export class AsciiRenderer {
           }
         }
       }
+      this.sampling = false;
       // A quiet signature on one whale's flank; only show it when all four cells fit.
       if (secretCells?.every(i => i >= 0)) {
         for (let k = 0; k < 4; k++) this.sharkGlyph[secretCells[k]] = '深度求索'.charCodeAt(k);
@@ -955,9 +992,11 @@ export class AsciiRenderer {
     }
 
     // Counting sort cells by bucket.
-    const starts = new Int32Array(bucketCounts.length);
+    const starts = this.bucketStarts;
+    starts[0] = 0;
     for (let b = 1; b < bucketCounts.length; b++) starts[b] = starts[b - 1] + bucketCounts[b - 1];
-    const cursor = starts.slice();
+    const cursor = this.bucketCursor;
+    cursor.set(starts);
     for (let i = 0; i < n; i++) {
       const b = bucketOf[i];
       if (b !== SKIP) bucketOrder[cursor[b]++] = i;
@@ -981,3 +1020,4 @@ export class AsciiRenderer {
     }
   }
 }
+
